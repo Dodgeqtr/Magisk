@@ -314,7 +314,12 @@ def ensure_toolchain():
     except:
         error('Unmatched NDK. Please install/upgrade NDK with "build.py ndk"')
 
-    if sccache := shutil.which("sccache"):
+    if os.environ.get("MAGISK_DISABLE_SCCACHE") == "1":
+        # Do not select an installed or inherited sccache wrapper for this build.
+        for key in ("RUSTC_WRAPPER", "NDK_CCACHE"):
+            if Path(os.environ.get(key, "")).stem.lower() == "sccache":
+                os.environ.pop(key)
+    elif sccache := shutil.which("sccache"):
         os.environ["RUSTC_WRAPPER"] = sccache
         os.environ["NDK_CCACHE"] = sccache
         os.environ["CARGO_INCREMENTAL"] = "0"
