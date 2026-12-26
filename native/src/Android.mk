@@ -91,6 +91,10 @@ LOCAL_LDFLAGS := -static
 ifdef B_CRT0
 LOCAL_STATIC_LIBRARIES += crt0
 LOCAL_LDFLAGS += -lm -Wl,--defsym=vfprintf=musl_vfprintf
+else
+# Static Bionic libdl reports dynamic lookup unavailable, allowing getrandom
+# to use its existing secure entropy fallback on older Android kernels.
+LOCAL_LDLIBS := -ldl
 endif
 
 include $(BUILD_EXECUTABLE)

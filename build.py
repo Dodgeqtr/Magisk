@@ -204,6 +204,11 @@ def build_cpp_src(targets: set):
     if "resetprop" in targets:
         cmds.append("B_PROP=1")
 
+    # magiskboot requires standard static Bionic for RustCrypto platform services.
+    # Keep magiskinit on the minimal CRT0 path below.
+    if "magiskboot" in targets:
+        cmds.append("B_BOOT=1")
+
     if cmds:
         run_ndk_build(cmds)
         collect_ndk_build()
@@ -212,9 +217,6 @@ def build_cpp_src(targets: set):
 
     if "magiskinit" in targets:
         cmds.append("B_INIT=1")
-
-    if "magiskboot" in targets:
-        cmds.append("B_BOOT=1")
 
     if cmds:
         cmds.append("B_CRT0=1")
