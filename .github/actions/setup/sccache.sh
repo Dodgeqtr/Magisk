@@ -18,7 +18,7 @@ install_from_gh() {
     trap 'rm -f -- "$tmp/archive.tar.gz" "$tmp/$exe"; rmdir -- "$tmp"' EXIT
     curl --fail --location --silent --show-error "$url" --output "$tmp/archive.tar.gz"
     printf '%s  %s\n' "$expected_sha" "$tmp/archive.tar.gz" | sha256sum --check --status
-    tar -xzf "$tmp/archive.tar.gz" --to-stdout --wildcards "*/$exe" > "$tmp/$exe"
+    tar --force-local -xzf "$tmp/archive.tar.gz" --to-stdout --wildcards "*/$exe" > "$tmp/$exe"
     test -s "$tmp/$exe"
     chmod +x "$tmp/$exe"
     "$tmp/$exe" --version
