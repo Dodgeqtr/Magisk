@@ -177,6 +177,20 @@ verify_page_size() {
   echo "* Verified page size: $page_size bytes"
 }
 
+verify_data_space() {
+  local data_df available
+  if ! data_df="$(timeout 5 adb exec-out df -k /data/local/tmp)"; then
+    echo "! Unable to measure guest data partition capacity" >&2
+    return 1
+  fi
+  printf '%s\n' "$data_df"
+  available="$(printf '%s\n' "$data_df" | tr -d '\r' | awk 'NR == 2 {print $4}')"
+  if ! [[ "$available" =~ ^[0-9]+$ ]] || [ "$available" -lt 524288 ]; then
+    echo "! API 37.2 guest has less than 512 MiB free (or unknown capacity)" >&2
+    return 1
+  fi
+}
+
 test_emu() {
   local variant=$1
 
@@ -214,6 +228,10 @@ test_main() {
     expected_page_size=supported
   fi
   eval $(resolve_vars "emu_args avd_pkg ramdisk" $1 $2)
+  if [ "$1" = "37.2" ]; then
+    # The stock API 37.2 image exhausted /data during the APK push in CI.
+    emu_args="$emu_args -partition-size 8192"
+  fi
 
   # Specify an explicit port so that tests can run with other emulators running at the same time
   local emu_port=5682
@@ -228,10 +246,18 @@ test_main() {
 
   # Launch stock emulator
   print_title "* Launching $avd_pkg"
-  "$emu" @test $emu_args >/dev/null 2>&1 &
+  if [ "$1" = "37.2" ] && [ -n "$AVD_TEST_LOG" ]; then
+    rm -f logcat.log
+    "$emu" @test $emu_args $log_args > kernel.log 2>&1 &
+  else
+    "$emu" @test $emu_args >/dev/null 2>&1 &
+  fi
   emu_pid=$!
   wait_emu
   verify_page_size
+  if [ "$1" = "37.2" ]; then
+    verify_data_space
+  fi
 
   # Patch images
   if [ -z "$AVD_TEST_SKIP_DEBUG" ]; then
