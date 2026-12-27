@@ -13,6 +13,45 @@ on:
   workflow_dispatch:
 
 jobs:
+  security-audit:
+    name: Audit native Rust dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: RustSec audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_dir="$(mktemp -d "${RUNNER_TEMP:?}/magisk-rustsec.XXXXXX")"
+          trap 'rm -rf -- "$audit_dir"' EXIT
+          asset=cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          curl --fail --location --silent --show-error --max-time 120 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/$asset" \
+            --output "$audit_dir/$asset"
+          printf '%s  %s\n' '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811' "$audit_dir/$asset" | sha256sum --check --status
+          tar -xzf "$audit_dir/$asset" --to-stdout cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit > "$audit_dir/cargo-audit"
+          test -s "$audit_dir/cargo-audit"
+          chmod +x "$audit_dir/cargo-audit"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone --depth 1 https://github.com/RustSec/advisory-db.git "$audit_dir/advisory-db"
+          git -C "$audit_dir/advisory-db" rev-parse HEAD
+          export CARGO_HOME="$audit_dir/cargo-home"
+          export GIT_TERMINAL_PROMPT=0 CARGO_NET_GIT_FETCH_WITH_CLI=true
+          git -c credential.helper= submodule update --init --depth=1 native/src/external/cxx-rs
+          cargo fetch --locked --manifest-path native/src/Cargo.toml --target aarch64-linux-android
+          "$audit_dir/cargo-audit" audit --version
+          "$audit_dir/cargo-audit" audit --db "$audit_dir/advisory-db" --no-fetch --file native/src/Cargo.lock --deny warnings 2>&1 | tee "$audit_dir/audit.log"
+          if grep -Fq "couldn't open crates.io index" "$audit_dir/audit.log"; then
+            echo "RustSec could not verify the registry index" >&2
+            exit 1
+          fi
+
   build:
     name: Build Magisk artifacts
     runs-on: macos-15
@@ -59,6 +98,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-24.04]
+    env:
+      # Ubuntu's optional cache download failed; keep the real build mandatory.
+      MAGISK_DISABLE_SCCACHE: ${{ matrix.os == 'ubuntu-24.04' && '1' || '0' }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -82,10 +124,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, "36.0-CANARY"]
+        version: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, "37.2"]
         type: [""]
         include:
-          - version: "36.0-CANARY"
+          - version: "canary-20261209"
             type: "google_apis_ps16k"
 
     steps:

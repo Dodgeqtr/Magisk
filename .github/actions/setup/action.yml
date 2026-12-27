@@ -26,7 +26,7 @@ runs:
 
     - name: Cache sccache
       uses: actions/cache@v4
-      if: ${{ github.event_name != 'pull_request' }}
+      if: ${{ env.MAGISK_DISABLE_SCCACHE != '1' && github.event_name != 'pull_request' }}
       with:
         path: .sccache
         key: sccache-${{ runner.os }}-${{ github.sha }}
@@ -34,13 +34,14 @@ runs:
 
     - name: Restore sccache
       uses: actions/cache/restore@v4
-      if: ${{ github.event_name == 'pull_request' }}
+      if: ${{ env.MAGISK_DISABLE_SCCACHE != '1' && github.event_name == 'pull_request' }}
       with:
         path: .sccache
         key: sccache-${{ runner.os }}-${{ github.sha }}
         restore-keys: sccache-${{ runner.os }}-
 
     - name: Set up sccache
+      if: ${{ env.MAGISK_DISABLE_SCCACHE != '1' }}
       shell: bash
       env:
         SCCACHE_DIRECT: false
@@ -53,6 +54,7 @@ runs:
         sccache -z
 
     - name: Show sccache stats
+      if: ${{ env.MAGISK_DISABLE_SCCACHE != '1' }}
       uses: gacts/run-and-post-run@v1
       with:
         run: sccache -s

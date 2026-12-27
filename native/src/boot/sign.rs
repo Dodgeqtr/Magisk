@@ -17,7 +17,7 @@ use rsa::pkcs1v15::{
 use rsa::pkcs8::SubjectPublicKeyInfoRef;
 use rsa::signature::SignatureEncoding;
 use rsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use sha1::Sha1;
 use sha2::{Sha256, Sha384, Sha512};
 use x509_cert::Certificate;
@@ -103,7 +103,7 @@ struct Verifier {
 impl Verifier {
     fn from_public_key(key: SubjectPublicKeyInfoRef) -> LoggedResult<Verifier> {
         let digest: Box<dyn DynDigest>;
-        let key = if let Ok(rsa) = RsaPublicKey::try_from(key.clone()) {
+        let key = if let Ok(rsa) = PublicKey::try_from(key.clone()) {
             digest = Box::<Sha256>::default();
             VerifyingKey::SHA256withRSA(RsaVerifyingKey::<Sha256>::new(rsa))
         } else if let Ok(ec) = P256VerifyingKey::try_from(key.clone()) {
@@ -156,7 +156,7 @@ struct Signer {
 impl Signer {
     fn from_private_key(key: &[u8]) -> LoggedResult<Signer> {
         let digest: Box<dyn DynDigest>;
-        let key = match RsaPrivateKey::from_pkcs8_der(key) {
+        let key = match PrivateKey::from_pkcs8_der(key) {
             Ok(rsa) => {
                 digest = Box::<Sha256>::default();
                 SigningKey::SHA256withRSA(RsaSigningKey::<Sha256>::new(rsa))
