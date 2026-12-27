@@ -47,27 +47,40 @@ test_error() {
 
 wait_for_boot() {
   set -e
-  adb wait-for-device
+  local state result
   while true; do
-    local result="$(adb exec-out getprop sys.boot_completed)"
-    if [ $? -ne 0 ]; then
-      exit 1
-    elif [ "$result" = "1" ]; then
-      break
+    # A stale/offline transport must not consume the entire boot deadline.
+    if state="$(timeout 5 adb get-state 2>/dev/null)" && [ "$state" = "device" ]; then
+      if result="$(timeout 5 adb exec-out getprop sys.boot_completed 2>/dev/null)"; then
+        result=${result//$'\r'/}
+        if [ "$result" = "1" ]; then
+          return 0
+        fi
+      fi
     fi
     sleep 2
   done
 }
 
 wait_emu() {
-  local which_pid
+  local which_pid status=0
 
-  timeout $boot_timeout bash -c wait_for_boot &
+  timeout "$boot_timeout" bash -c wait_for_boot &
   local wait_pid=$!
 
-  # Handle the case when emulator dies earlier than timeout
-  wait -p which_pid -n $emu_pid $wait_pid
-  [ $which_pid -eq $wait_pid ]
+  # Preserve the original deadline and fail if the emulator exits early.
+  wait -p which_pid -n "$emu_pid" "$wait_pid" || status=$?
+  if [ "${which_pid:-}" != "$wait_pid" ]; then
+    kill "$wait_pid" 2>/dev/null || true
+    wait "$wait_pid" 2>/dev/null || true
+    echo "! Emulator exited before ADB reported boot completed" >&2
+    return 1
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "! ADB did not report boot completed within the deadline (status $status)" >&2
+    return "$status"
+  fi
+  return 0
 }
 
 dump_vars() {
@@ -91,7 +104,8 @@ resolve_vars() {
     UpsideDownCakePrivacySandbox) api=34 ;;
     VanillaIceCream) api=35 ;;
     Baklava) api=36 ;;
-    36*CANARY) api=10000 ;;
+    37.2) api=37 ;;
+    36*CANARY|canary-+([0-9])) api=10000 ;;
     *)
       print_error "! Unknown system image version '$ver'"
       exit 1
@@ -142,6 +156,27 @@ setup_emu() {
   echo no | "$avd" create avd -f -n test -k $avd_pkg
 }
 
+verify_page_size() {
+  if [ -z "${expected_page_size:-}" ]; then
+    return 0
+  fi
+  local page_size
+  page_size="$(timeout 5 adb exec-out getconf PAGE_SIZE)" || return 1
+  page_size=${page_size//$'\r'/}
+  case "$page_size" in
+    4096|16384) ;;
+    *)
+      echo "! Unsupported page size '$page_size'" >&2
+      return 1
+      ;;
+  esac
+  if [ "$expected_page_size" = "16384" ] && [ "$page_size" != "16384" ]; then
+    echo "! Expected 16 KiB page size, got '$page_size'" >&2
+    return 1
+  fi
+  echo "* Verified page size: $page_size bytes"
+}
+
 test_emu() {
   local variant=$1
 
@@ -156,11 +191,13 @@ test_emu() {
 
   emu_pid=$!
   wait_emu
+  verify_page_size
 
   run_setup $variant
 
   adb reboot
   wait_emu
+  verify_page_size
 
   run_tests
 
@@ -169,7 +206,13 @@ test_emu() {
 }
 
 test_main() {
-  local avd_pkg ramdisk
+  local avd_pkg ramdisk expected_page_size
+  if [ "${2:-}" = "google_apis_ps16k" ]; then
+    expected_page_size=16384
+  elif [ "$1" = "37.2" ]; then
+    # Verify and report the actual supported page size of the current ordinary image.
+    expected_page_size=supported
+  fi
   eval $(resolve_vars "emu_args avd_pkg ramdisk" $1 $2)
 
   # Specify an explicit port so that tests can run with other emulators running at the same time
@@ -188,6 +231,7 @@ test_main() {
   "$emu" @test $emu_args >/dev/null 2>&1 &
   emu_pid=$!
   wait_emu
+  verify_page_size
 
   # Patch images
   if [ -z "$AVD_TEST_SKIP_DEBUG" ]; then
